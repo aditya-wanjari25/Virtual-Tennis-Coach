@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
+import { ArrowUp, MessageCircle } from 'lucide-react'
 import { LIMITS, getChatHistory, sendChat, type ChatMessage } from '../api'
+import { Card, CardHeader, Spinner } from './ui'
 
 const SUGGESTIONS = [
   'Which swing was my best?',
@@ -12,7 +14,7 @@ const SUGGESTIONS = [
 export function ChatPanel({ jobId }: { jobId: string }) {
   const [draft, setDraft] = useState('')
   const queryClient = useQueryClient()
-  const endRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   const { data: messages = [] } = useQuery({
     queryKey: ['chat', jobId],
@@ -40,8 +42,11 @@ export function ChatPanel({ jobId }: { jobId: string }) {
     },
   })
 
+  // Scroll the message list itself, not the page: scrollIntoView would yank the
+  // whole dashboard down to the chat whenever a results page with history loads.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const el = listRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [messages.length, mutation.isPending])
 
   function submit(text: string) {
@@ -52,88 +57,87 @@ export function ChatPanel({ jobId }: { jobId: string }) {
   }
 
   return (
-    <div className="animate-rise flex flex-col gap-5 rounded-3xl border border-ink-700/60 bg-ink-850/40 p-5 sm:p-8">
-      <div className="flex items-center gap-2.5">
-        <span className="text-xl">💬</span>
-        <h2 className="font-semibold tracking-tight text-neutral-100">Ask your coach</h2>
-      </div>
+    <Card>
+      <CardHeader
+        icon={<MessageCircle className="h-4 w-4" />}
+        title="Ask your coach"
+        subtitle="Follow up on anything above. The coach can re-watch a specific swing to answer."
+      />
 
-      {messages.length === 0 && !mutation.isPending && (
-        <div className="flex flex-col gap-3">
-          <p className="text-sm leading-relaxed text-neutral-500">
-            Follow up on anything above. The coach can re-watch a specific swing to answer.
-          </p>
+      <div className="flex flex-col gap-4 px-5 py-5 sm:px-7">
+        {messages.length === 0 && !mutation.isPending && (
           <div className="flex flex-wrap gap-2">
             {SUGGESTIONS.map((s) => (
               <button
                 key={s}
                 onClick={() => submit(s)}
-                className="rounded-full border border-ink-600 px-3.5 py-1.5 text-sm text-neutral-400 transition-colors hover:border-court-500/60 hover:bg-court-500/5 hover:text-court-300"
+                className="rounded-full border border-line-strong px-3.5 py-1.5 text-sm font-medium text-fg-muted transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent"
               >
                 {s}
               </button>
             ))}
           </div>
-        </div>
-      )}
+        )}
 
-      {messages.length > 0 && (
-        <div className="flex max-h-[26rem] flex-col gap-5 overflow-y-auto pr-1">
-          {messages.map((m, i) => (
-            <div
-              key={i}
-              className={
-                m.role === 'user'
-                  ? 'max-w-[85%] self-end rounded-2xl rounded-br-md bg-court-500 px-4 py-2.5 text-sm font-medium text-ink-900'
-                  : 'max-w-[92%] self-start'
-              }
-            >
-              {m.role === 'user' ? (
-                m.content
-              ) : (
-                <div className="prose prose-sm prose-invert max-w-none prose-p:leading-relaxed prose-p:text-neutral-300 prose-strong:text-neutral-100">
-                  <Markdown>{m.content}</Markdown>
-                </div>
-              )}
-            </div>
-          ))}
-          {mutation.isPending && (
-            <div className="flex items-center gap-2.5 self-start text-sm text-neutral-500">
-              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-court-400 border-t-transparent" />
-              thinking — may be re-watching your video…
-            </div>
-          )}
-          <div ref={endRef} />
-        </div>
-      )}
+        {messages.length > 0 && (
+          <div ref={listRef} className="flex max-h-[28rem] flex-col gap-4 overflow-y-auto pr-1">
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={
+                  m.role === 'user'
+                    ? 'max-w-[85%] self-end rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] text-accent-fg'
+                    : 'max-w-[92%] self-start rounded-2xl rounded-bl-md bg-subtle px-4 py-3'
+                }
+              >
+                {m.role === 'user' ? (
+                  m.content
+                ) : (
+                  <div className="prose prose-sm max-w-none prose-p:my-2 prose-p:leading-relaxed prose-p:text-fg prose-strong:text-fg prose-li:text-fg">
+                    <Markdown>{m.content}</Markdown>
+                  </div>
+                )}
+              </div>
+            ))}
+            {mutation.isPending && (
+              <div className="flex items-center gap-2.5 self-start rounded-2xl rounded-bl-md bg-subtle px-4 py-3 text-sm text-fg-muted">
+                <Spinner className="h-3.5 w-3.5 text-accent" />
+                Thinking — may be re-watching your video…
+              </div>
+            )}
+          </div>
+        )}
 
-      {mutation.isError && <p className="text-sm text-red-400">{mutation.error.message}</p>}
+        {mutation.isError && <p className="text-sm text-danger">{mutation.error.message}</p>}
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit(draft)
-        }}
-        className="flex gap-2"
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Was my elbow bent at contact?"
-          // Matches the server's cap, so the limit is felt as the field simply
-          // stopping rather than as a 422 after pressing Ask.
-          maxLength={LIMITS.maxChatChars}
-          disabled={mutation.isPending}
-          className="flex-1 rounded-xl border border-ink-600 bg-ink-900/60 px-4 py-3 text-base sm:text-sm text-neutral-100 transition-colors placeholder:text-neutral-600 focus:border-court-500 focus:outline-none disabled:opacity-50"
-        />
-        <button
-          type="submit"
-          disabled={mutation.isPending || !draft.trim()}
-          className="shrink-0 rounded-xl bg-court-500 px-5 py-3 text-sm font-semibold text-ink-900 transition-colors hover:bg-court-400 disabled:opacity-30"
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit(draft)
+          }}
+          className="flex items-center gap-2 rounded-full border border-line-strong bg-surface py-1.5 pl-5 pr-1.5 transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/10"
         >
-          Ask
-        </button>
-      </form>
-    </div>
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Was my elbow bent at contact?"
+            aria-label="Ask a question about your swing"
+            // Matches the server's cap, so the limit is felt as the field simply
+            // stopping rather than as a 422 after pressing Ask.
+            maxLength={LIMITS.maxChatChars}
+            disabled={mutation.isPending}
+            className="min-w-0 flex-1 bg-transparent text-base text-fg placeholder:text-fg-faint focus:outline-none disabled:opacity-50 sm:text-[15px]"
+          />
+          <button
+            type="submit"
+            aria-label="Ask"
+            disabled={mutation.isPending || !draft.trim()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-colors hover:bg-accent-hover disabled:bg-subtle disabled:text-fg-faint"
+          >
+            <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+          </button>
+        </form>
+      </div>
+    </Card>
   )
 }

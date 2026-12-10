@@ -1,15 +1,38 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getJob, uploadVideo } from './api'
-import { StatusView } from './components/StatusView'
-import { UploadZone } from './components/UploadZone'
+import { Landing } from './components/Landing'
+import { Footer, Nav } from './components/SiteChrome'
+import { ErrorPanel, StatusView } from './components/StatusView'
+import { Card, Spinner } from './components/ui'
+
+/** The job id lives in the URL (?job=...) so a refresh, a bookmark or a shared
+ *  link lands back on the same analysis instead of the empty upload page.
+ *  A query param rather than a path because FastAPI serves the built frontend
+ *  at / and owns /videos/* for the API. */
+function jobFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get('job')
+}
 
 function App() {
-  const [jobId, setJobId] = useState<string | null>(null)
+  const [jobId, setJobId] = useState<string | null>(jobFromUrl)
+  // Only known for uploads made in this tab; a reloaded page falls back to a
+  // generic label rather than storing filenames server-side just for display.
+  const [fileName, setFileName] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onPop = () => setJobId(jobFromUrl())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const uploadMutation = useMutation({
     mutationFn: uploadVideo,
-    onSuccess: (data) => setJobId(data.job_id),
+    onSuccess: (data) => {
+      window.history.pushState(null, '', `?job=${encodeURIComponent(data.job_id)}`)
+      setJobId(data.job_id)
+      window.scrollTo({ top: 0 })
+    },
   })
 
   const jobQuery = useQuery({
@@ -18,82 +41,58 @@ function App() {
     enabled: jobId !== null,
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      // Poll faster than before: stage changes are the point of the progress
-      // view, and a 3s interval made the steps feel laggy.
+      // Stage changes are the point of the progress view, and a 3s interval
+      // made the steps feel laggy.
       return status === 'done' || status === 'error' ? false : 1500
     },
   })
 
-  function reset() {
+  function goHome() {
+    if (jobId !== null) window.history.pushState(null, '', window.location.pathname)
     setJobId(null)
+    setFileName(null)
     uploadMutation.reset()
+    window.scrollTo({ top: 0 })
   }
 
   return (
-    <div className="relative min-h-screen bg-ink-900 text-neutral-200">
-      {/* Single soft accent wash behind the header. Fixed and non-interactive
-          so it never intercepts clicks or scrolls with content. */}
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_70%_100%_at_50%_0%,var(--color-court-500)_0%,transparent_70%)] opacity-[0.06]"
-      />
+    <div className="flex min-h-screen flex-col bg-canvas text-fg">
+      <Nav mode={jobId === null ? 'landing' : 'app'} onHome={goHome} />
 
-      <div className="relative mx-auto max-w-3xl px-5 py-14 sm:py-20">
-        <header className="mb-12 text-center">
-          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-ink-700 bg-ink-850/60 px-3.5 py-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-court-400" />
-            <span className="text-xs font-medium tracking-wide text-neutral-400">
-              Pose tracking + video analysis
-            </span>
-          </div>
-
-          <h1 className="text-4xl font-bold tracking-tight text-neutral-50 sm:text-5xl">
-            Virtual Tennis <span className="text-court-400">Coach</span>
-          </h1>
-          <p className="mx-auto mt-4 max-w-md text-[15px] leading-relaxed text-neutral-400">
-            Upload a groundstroke video. Get specific, measured feedback — then ask
-            follow-up questions about it.
-          </p>
-        </header>
-
+      <main className="flex-1">
         {jobId === null ? (
-          <div className="animate-rise flex flex-col gap-4">
-            <UploadZone
-              onFileSelected={(file) => uploadMutation.mutate(file)}
-              disabled={uploadMutation.isPending}
-            />
-            {uploadMutation.isPending && (
-              <div className="flex items-center justify-center gap-2.5 text-sm text-neutral-400">
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-court-400 border-t-transparent" />
-                Uploading…
+          <Landing
+            onFileSelected={(file) => {
+              setFileName(file.name)
+              uploadMutation.mutate(file)
+            }}
+            uploading={uploadMutation.isPending}
+            uploadError={uploadMutation.isError ? uploadMutation.error.message : null}
+          />
+        ) : (
+          <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
+            {jobQuery.data ? (
+              <StatusView job={jobQuery.data} fileName={fileName} onReset={goHome} />
+            ) : jobQuery.isError ? (
+              <ErrorPanel
+                title="We couldn't find that analysis"
+                detail={jobQuery.error.message}
+                hint="Check that the link was copied in full, or start a new analysis."
+                onReset={goHome}
+              />
+            ) : (
+              <div className="mx-auto max-w-xl">
+                <Card className="flex items-center justify-center gap-3 p-12 text-sm text-fg-muted">
+                  <Spinner className="h-4 w-4 text-accent" />
+                  Loading your analysis…
+                </Card>
               </div>
             )}
-            {uploadMutation.isError && (
-              <p className="text-center text-sm text-red-400">{uploadMutation.error.message}</p>
-            )}
-          </div>
-        ) : jobQuery.data ? (
-          <StatusView job={jobQuery.data} onReset={reset} />
-        ) : jobQuery.isError ? (
-          <div className="animate-rise rounded-3xl border border-red-900/60 bg-red-950/20 p-8 text-center">
-            <p className="text-sm text-red-300">{jobQuery.error.message}</p>
-            <button
-              onClick={reset}
-              className="mt-5 rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-500"
-            >
-              Try again
-            </button>
-          </div>
-        ) : (
-          <div className="rounded-3xl border border-ink-700/60 bg-ink-850/40 p-12 text-center text-sm text-neutral-500">
-            Loading…
           </div>
         )}
+      </main>
 
-        <footer className="mt-16 text-center text-xs text-neutral-600">
-          Measurements from pose tracking · Observations from video
-        </footer>
-      </div>
+      <Footer />
     </div>
   )
 }

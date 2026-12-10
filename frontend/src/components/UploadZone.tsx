@@ -1,16 +1,15 @@
+import { AlertCircle, UploadCloud } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { LIMITS } from '../api'
+import { Spinner } from './ui'
+import { btn } from './styles'
 
 interface UploadZoneProps {
   onFileSelected: (file: File) => void
-  disabled?: boolean
+  uploading?: boolean
+  /** Server-side rejection of the last upload, shown in place. */
+  error?: string | null
 }
-
-const TIPS = [
-  { icon: '📹', label: 'Film from behind', hint: 'Baseline view, full body in frame' },
-  { icon: '🎾', label: 'A few swings', hint: 'Three or four groundstrokes is plenty' },
-  { icon: '⏱️', label: 'Keep it short', hint: 'Five to fifteen seconds' },
-]
 
 // Mirrors the server's ALLOWED_SUFFIXES, so the file picker offers exactly what
 // the backend will accept rather than everything the OS calls a video.
@@ -51,7 +50,7 @@ function readDuration(file: File): Promise<number | null> {
   })
 }
 
-export function UploadZone({ onFileSelected, disabled }: UploadZoneProps) {
+export function UploadZone({ onFileSelected, uploading, error }: UploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false)
   const [rejection, setRejection] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -89,10 +88,11 @@ export function UploadZone({ onFileSelected, disabled }: UploadZoneProps) {
     onFileSelected(file)
   }
 
-  const busy = disabled || checking
+  const busy = uploading || checking
+  const message = rejection ?? error
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <div
         onDragOver={(e) => {
           e.preventDefault()
@@ -106,6 +106,7 @@ export function UploadZone({ onFileSelected, disabled }: UploadZoneProps) {
         }}
         onClick={() => !busy && inputRef.current?.click()}
         role="button"
+        aria-label="Upload a swing video"
         tabIndex={busy ? -1 : 0}
         onKeyDown={(e) => {
           if (!busy && (e.key === 'Enter' || e.key === ' ')) {
@@ -113,40 +114,27 @@ export function UploadZone({ onFileSelected, disabled }: UploadZoneProps) {
             inputRef.current?.click()
           }
         }}
-        className={`group relative overflow-hidden rounded-3xl border-2 border-dashed px-5 py-12 text-center transition-all duration-300 sm:px-8 sm:py-16
-          ${busy ? 'cursor-not-allowed border-ink-700 opacity-50' : 'cursor-pointer'}
-          ${
-            isDragging
-              ? 'scale-[1.01] border-court-400 bg-court-400/10'
-              : 'border-ink-600 bg-ink-850/40 hover:border-court-500 hover:bg-ink-850'
-          }`}
+        className={`flex flex-col items-center rounded-xl border-2 border-dashed px-5 py-10 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent
+          ${busy ? 'cursor-wait border-line' : 'cursor-pointer'}
+          ${isDragging ? 'border-accent bg-accent-soft' : busy ? '' : 'border-line-strong hover:border-accent hover:bg-subtle'}`}
       >
-        {/* Accent glow, only on hover/drag — keeps the resting state calm. */}
-        <div
-          className={`pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--color-court-500)_0%,transparent_65%)] transition-opacity duration-500
-            ${isDragging ? 'opacity-[0.14]' : 'opacity-0 group-hover:opacity-[0.07]'}`}
-        />
+        <span
+          className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors
+            ${isDragging ? 'bg-accent text-accent-fg' : 'bg-accent-soft text-accent'}`}
+        >
+          {busy ? <Spinner className="h-5 w-5" /> : <UploadCloud className="h-6 w-6" strokeWidth={1.75} />}
+        </span>
 
-        <div className="relative flex flex-col items-center gap-4">
-          <div
-            className={`flex h-16 w-16 items-center justify-center rounded-2xl text-3xl transition-transform duration-300
-              ${isDragging ? 'scale-110 bg-court-400/20' : 'bg-ink-800 group-hover:scale-105'}`}
-          >
-            🎾
-          </div>
-          <div>
-            <p className="text-lg font-semibold tracking-tight text-neutral-100">
-              {isDragging ? 'Drop it here' : 'Drop your swing video'}
-            </p>
-            <p className="mt-1.5 text-sm text-neutral-500">
-              or <span className="text-court-400 underline decoration-court-400/40 underline-offset-4">browse files</span>
-              <span className="mx-2 text-ink-600">·</span>
-              MP4, MOV, WebM
-              <span className="mx-2 text-ink-600">·</span>
-              up to {LIMITS.maxDurationS}s
-            </p>
-          </div>
-        </div>
+        <p className="mt-4 text-base font-semibold text-fg">
+          {uploading ? 'Uploading your video…' : checking ? 'Checking your clip…' : isDragging ? 'Drop to upload' : 'Drag a video here'}
+        </p>
+        <p className="mt-1 text-sm text-fg-muted">
+          MP4, MOV or WebM · up to {LIMITS.maxDurationS}s · {LIMITS.maxUploadMB} MB
+        </p>
+
+        {!busy && (
+          <span className={`${btn.primary} ${btn.md} mt-6 w-full max-w-xs`}>Choose a video</span>
+        )}
 
         <input
           ref={inputRef}
@@ -154,27 +142,20 @@ export function UploadZone({ onFileSelected, disabled }: UploadZoneProps) {
           accept={ACCEPT}
           className="hidden"
           disabled={busy}
-          onChange={(e) => handleFiles(e.target.files)}
+          onChange={(e) => {
+            handleFiles(e.target.files)
+            // Reset so picking the same file again after an error still fires.
+            e.target.value = ''
+          }}
         />
       </div>
 
-      {rejection && (
-        <p role="alert" className="text-center text-sm text-red-400">
-          {rejection}
-        </p>
+      {message && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{message}</span>
+        </div>
       )}
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        {TIPS.map((t) => (
-          <div key={t.label} className="rounded-2xl border border-ink-700/60 bg-ink-850/40 px-4 py-3.5">
-            <div className="flex items-center gap-2">
-              <span className="text-sm">{t.icon}</span>
-              <span className="text-sm font-medium text-neutral-200">{t.label}</span>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-neutral-500">{t.hint}</p>
-          </div>
-        ))}
-      </div>
     </div>
   )
 }

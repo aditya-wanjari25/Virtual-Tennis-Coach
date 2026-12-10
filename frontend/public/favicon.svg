@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#0a0b0d"/>
-  <circle cx="16" cy="16" r="9" fill="#a3e635"/>
+  <rect width="32" height="32" rx="8" fill="#0b7a43"/>
+  <circle cx="16" cy="16" r="9" fill="#d4f04c"/>
   <!-- The two seams are what read as "tennis ball" rather than "green dot"
        at 16px, so they stay high-contrast rather than subtle. -->
   <path d="M8.2 10.5c3.6 2 5.6 5.6 5.4 10.4M23.8 10.5c-3.6 2-5.6 5.6-5.4 10.4"
-        fill="none" stroke="#0a0b0d" stroke-width="1.7" stroke-linecap="round"/>
+        fill="none" stroke="#0b3d22" stroke-width="1.7" stroke-linecap="round"/>
 </svg>

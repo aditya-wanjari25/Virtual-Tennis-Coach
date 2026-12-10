@@ -2,38 +2,99 @@
 @plugin "@tailwindcss/typography";
 
 /* Design tokens.
-   Dark-first: this is a focused analysis tool, and dark reads as "instrument"
-   rather than "document". Light mode is supported but secondary.
+   Light-first, fintech-clean: white surfaces, near-black type, generous space,
+   and ONE strong accent (court green) reserved for actions and active state.
+   Optic yellow ("ball") is decorative only -- the logo and the odd highlight --
+   never text, because it fails contrast on white.
 
-   Accent is tennis-ball chartreuse, deliberately used sparingly -- on a dark
-   ground it's loud enough that spreading it around cheapens it. Clay is the
-   secondary accent (courts, warmth) and appears only on the strength callout,
-   so a compliment never looks like a warning. */
-@theme {
-  --color-court-50: #f7fee7;
-  --color-court-300: #bef264;
-  --color-court-400: #a3e635;
-  --color-court-500: #84cc16;
-  --color-court-600: #65a30d;
-  --color-court-700: #4d7c0f;
+   Every colour is a semantic variable, so dark mode (which follows the system
+   setting) is one override block rather than a dark: variant on every class. */
+:root {
+  --canvas: #ffffff;
+  --subtle: #f6f7f9;
+  --surface: #ffffff;
+  --line: #e4e7eb;
+  --line-strong: #cfd4da;
+  --fg: #0a0b0d;
+  --fg-muted: #5b616e;
+  --fg-faint: #8a919e;
+  --accent: #0b7a43;
+  --accent-hover: #09663a;
+  --accent-soft: #e9f5ee;
+  --accent-fg: #ffffff;
+  --ball: #d4f04c;
+  --danger: #c62828;
+  --danger-soft: #fdeeee;
+  --inverse: #0a0b0d;
+  --inverse-fg: #ffffff;
+  --shadow: 0 1px 2px rgb(10 11 13 / 0.04), 0 8px 24px -8px rgb(10 11 13 / 0.08);
+  --shadow-lg: 0 2px 4px rgb(10 11 13 / 0.04), 0 24px 48px -16px rgb(10 11 13 / 0.16);
 
-  --color-clay-400: #e08b5f;
-  --color-clay-500: #c2612f;
-
-  --color-ink-900: #0a0b0d;
-  --color-ink-850: #111317;
-  --color-ink-800: #171a1f;
-  --color-ink-700: #23272e;
-  --color-ink-600: #343a43;
+  color-scheme: light;
 }
 
-:root {
-  color-scheme: dark light;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0a0b0d;
+    --subtle: #111317;
+    --surface: #15181d;
+    --line: #262a31;
+    --line-strong: #363b44;
+    --fg: #f2f3f5;
+    --fg-muted: #a3a9b4;
+    --fg-faint: #6f7682;
+    --accent: #2fbf71;
+    --accent-hover: #45d184;
+    --accent-soft: rgb(47 191 113 / 0.12);
+    --accent-fg: #04140b;
+    --danger: #f87171;
+    --danger-soft: rgb(248 113 113 / 0.1);
+    --inverse: #15181d;
+    --inverse-fg: #f2f3f5;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-lg: 0 24px 48px -16px rgb(0 0 0 / 0.6);
+
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-canvas: var(--canvas);
+  --color-subtle: var(--subtle);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-faint: var(--fg-faint);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-ball: var(--ball);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-inverse: var(--inverse);
+  --color-inverse-fg: var(--inverse-fg);
+
+  --shadow-card: var(--shadow);
+  --shadow-float: var(--shadow-lg);
+}
+
+html {
+  scroll-behavior: smooth;
+  /* Anchor jumps land below the sticky nav instead of under it. */
+  scroll-padding-top: 5rem;
 }
 
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01"; /* Inter's straight-sided 1 and open digits */
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -48,12 +109,12 @@ body {
   to   { opacity: 1; transform: translateY(0); }
 }
 .animate-rise {
-  animation: rise 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes sweep {
   0%   { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  100% { transform: translateX(200%); }
 }
 /* Indeterminate progress: honest about not knowing how long a stage will take,
    unlike a percentage bar that would have to be invented. */
@@ -61,19 +122,10 @@ body {
   animation: sweep 1.6s ease-in-out infinite;
 }
 
-@keyframes pulse-ring {
-  0%   { box-shadow: 0 0 0 0 rgb(163 230 53 / 0.45); }
-  70%  { box-shadow: 0 0 0 10px rgb(163 230 53 / 0); }
-  100% { box-shadow: 0 0 0 0 rgb(163 230 53 / 0); }
-}
-.animate-pulse-ring {
-  animation: pulse-ring 2s ease-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   .animate-rise,
-  .animate-sweep,
-  .animate-pulse-ring {
+  .animate-sweep {
     animation: none;
   }
 }
