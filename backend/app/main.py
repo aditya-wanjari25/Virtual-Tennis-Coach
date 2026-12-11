@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from app.guardrails import (
     stream_to_disk,
     validate_video_file,
 )
+from app.jobs import TIMED_OUT, UNFINISHED, is_timed_out, plan_recovery
 from app.models import JobModel
 from app.tracing import record, score
 
@@ -78,6 +80,21 @@ def _purge_old_videos() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _purge_old_videos()
+    # After the purge, so a job whose video was just purged is failed with a
+    # clear reason rather than re-run against a missing file.
+    # Best-effort: a failure here must not stop the app from booting. Unrecovered
+    # jobs stay stuck (the pre-recovery behaviour) and get another chance at the
+    # next start, whereas a crash here would take uploads, chat and the health
+    # check down with it.
+    try:
+        recovered = _recover_interrupted_jobs()
+    except Exception:
+        logger.exception("Job recovery failed; starting without it")
+        recovered = []
+    if recovered:
+        # A daemon thread rather than awaiting: the machine must answer health
+        # checks and serve the polling client while the backlog runs.
+        threading.Thread(target=_run_recovered, args=(recovered,), name="job-recovery", daemon=True).start()
     yield
     get_client().flush()  # make sure any in-flight traces are sent before the process exits
     close_pools()  # checkpointer connection pools
@@ -141,6 +158,12 @@ def _process_video(job_id: str, video_path: Path) -> None:
     try:
         job = session.get(JobModel, job_id)
         job.status = JobStatus.PROCESSING
+        # Counted and stamped before any work, and committed straight away: if
+        # this run kills the process, startup recovery needs to know it started.
+        job.attempts += 1
+        job.started_at = datetime.now(timezone.utc)
+        job.error = None
+        session.commit()
 
         def stage(name: str) -> None:
             job.stage = name
@@ -160,24 +183,89 @@ def _process_video(job_id: str, video_path: Path) -> None:
         observations = analyze_video(video_path, pose, swings)
 
         stage(Stage.COACHING)
+        feedback = analyze_swings(swing_metrics, observations)
+
+        if not _still_ours(session, job):
+            return
         # Persist the evidence, not just the conclusion: chat grounds follow-up
         # questions in these, and without them the feedback is unauditable.
         job.metrics = swing_metrics
         job.observations = observations
-        job.feedback = analyze_swings(swing_metrics, observations)
+        job.feedback = feedback
         job.status = JobStatus.DONE
         job.stage = None
         session.commit()
     except Exception as e:
+        session.rollback()
         job = session.get(JobModel, job_id)
-        job.error = str(e)
-        job.status = JobStatus.ERROR
-        session.commit()
+        if job is not None and _still_ours(session, job):
+            job.error = str(e)
+            job.status = JobStatus.ERROR
+            session.commit()
     finally:
         session.close()
         # The video is deliberately NOT deleted here -- chat's rewatch_swing
-        # tool needs it to re-examine a specific swing. Retention is unbounded
-        # for now; a lifecycle policy belongs with the move to S3.
+        # tool needs it to re-examine a specific swing. _purge_old_videos
+        # bounds storage instead.
+
+
+def _still_ours(session, job: JobModel) -> bool:
+    """Whether this run may still write its outcome.
+
+    False once the job has been failed by the timeout check while this run was
+    hung. The run can't be killed, so it may finish later; without this check a
+    late result would flip a job the client already saw fail back to "done".
+    """
+    session.refresh(job)
+    if job.status != JobStatus.PROCESSING:
+        logger.warning("Discarding result for job %s: already %s", job.id, job.status)
+        return False
+    return True
+
+
+def _recover_interrupted_jobs() -> list[tuple[str, Path]]:
+    """Find jobs a previous process left unfinished; fail or re-queue each.
+
+    Every pending/processing row at boot is orphaned ONLY because this runs a
+    single process on a single machine: nothing else could be working on them.
+    With more than one instance, a booting machine would steal jobs another is
+    mid-way through -- at that point this needs a lease (a heartbeat column, or
+    SELECT ... FOR UPDATE SKIP LOCKED) or a real queue.
+
+    Returns the jobs to re-run. Running them is the caller's job, so this stays
+    quick and startup isn't held up by analyses.
+    """
+    session = get_session()
+    requeue: list[tuple[str, Path]] = []
+    try:
+        orphans = session.query(JobModel).filter(JobModel.status.in_(UNFINISHED)).order_by(JobModel.created_at).all()
+        for job in orphans:
+            video_path = STORAGE_DIR / job.video_key if job.video_key else None
+            plan = plan_recovery(job.attempts, video_path is not None and video_path.is_file())
+            if plan.requeue:
+                job.status = JobStatus.PENDING
+                job.stage = None
+                requeue.append((job.id, video_path))
+            else:
+                job.status = JobStatus.ERROR
+                job.stage = None
+                job.error = plan.error
+            logger.info("Recovered job %s (attempts=%d): %s", job.id, job.attempts, "requeued" if plan.requeue else "failed")
+        session.commit()
+    finally:
+        session.close()
+    return requeue
+
+
+def _run_recovered(jobs: list[tuple[str, Path]]) -> None:
+    """Re-run recovered jobs one at a time.
+
+    Sequential on purpose: a backlog after an outage would otherwise start N
+    pose extractions at once on a 1 GB machine, which is how you get the OOM
+    that orphans them all again.
+    """
+    for job_id, video_path in jobs:
+        _process_video(job_id, video_path)
 
 
 @app.post("/videos", response_model=UploadResponse)
@@ -380,6 +468,14 @@ async def get_video_status(job_id: str) -> Job:
         job = session.get(JobModel, job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
+        # Checked here, where the client is already polling, rather than by a
+        # sweeper thread: a hung job only matters to someone waiting on it.
+        if is_timed_out(job.status, job.started_at, datetime.now(timezone.utc)):
+            logger.warning("Job %s timed out after attempt %d", job.id, job.attempts)
+            job.status = JobStatus.ERROR
+            job.stage = None
+            job.error = TIMED_OUT
+            session.commit()
         result = Job.model_validate(job)
         result.swing_count = len(job.metrics) if job.metrics else None
         return result
