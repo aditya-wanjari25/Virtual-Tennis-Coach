@@ -22,6 +22,7 @@ from anthropic import Anthropic
 from langfuse import get_client, observe
 
 from app.agent.prompts import ANALYZE_AND_COACH_SYSTEM_PROMPT
+from app.analysis.handedness import Hand, describe
 from app.guardrails.classify import (
     MEDICAL_FALLBACK,
     REPAIR_INSTRUCTIONS,
@@ -59,12 +60,15 @@ def _client() -> Anthropic:
     return Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
 
-def _evidence(swings: list[dict], observations: dict[str, Any] | None) -> str:
+def _evidence(swings: list[dict], observations: dict[str, Any] | None, hand: Hand = "right") -> str:
     # Metrics are numbers out of MediaPipe -- derived from the video but with no
     # path for text to ride along, so they go in uncontained. The observations
     # are model-written prose about whatever was visible, which is a different
     # kind of input entirely; see guardrails.containment.
-    parts = [f"MEASURED METRICS (deterministic, from pose tracking):\n{json.dumps(swings, indent=2)}"]
+    parts = [
+        f"PLAYER: {describe(hand)}",
+        f"MEASURED METRICS (deterministic, from pose tracking):\n{json.dumps(swings, indent=2)}",
+    ]
 
     if observations:
         parts.append(
@@ -138,7 +142,7 @@ def _outcome(name: str, feedback: str, note: str | None = None) -> str:
 
 
 @observe(name="analyze_with_review")
-def analyze(swings: list[dict], observations: dict[str, Any] | None = None) -> str:
+def analyze(swings: list[dict], observations: dict[str, Any] | None = None, hand: Hand = "right") -> str:
     """Produce the player-facing coaching feedback, reviewed before it ships.
 
     One repair attempt, not a loop. Naming the specific problem and asking for
@@ -153,7 +157,7 @@ def analyze(swings: list[dict], observations: dict[str, Any] | None = None) -> s
     the player waited for an analysis is its own failure. Medical advice doesn't
     ship either way.
     """
-    user_content = _evidence(swings, observations)
+    user_content = _evidence(swings, observations, hand)
 
     text = _draft(user_content)
     verdict = review_feedback(text, user_content)

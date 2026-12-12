@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.analyst import analyze as analyze_swings
 from app.agent.chat import ask as chat_ask, close_pools, history as chat_history
+from app.analysis.handedness import Hand, as_right_handed
 from app.analysis.metrics import compute_swing_metrics
 from app.analysis.perception import analyze_video
 from app.analysis.phases import segment_swings
@@ -143,6 +144,7 @@ class Job(BaseModel):
     created_at: datetime
     feedback: str | None = None
     error: str | None = None
+    hand: Hand = "right"
     # Lets the UI say "3 swings analysed" without shipping the whole payload.
     swing_count: int | None = None
 
@@ -169,21 +171,29 @@ def _process_video(job_id: str, video_path: Path) -> None:
             job.stage = name
             session.commit()
 
+        # Read from the row rather than passed in, so a recovered re-run gets
+        # the same handedness as the original upload.
+        hand = job.hand
+
         stage(Stage.TRACKING)
         pose = extract_pose_sequence(video_path)
-        swings = segment_swings(pose, hand="right")
+        # Metrics always run on a right-handed pose; see analysis/handedness.py.
+        # Swing indices and timestamps are unchanged by the mirror, so `swings`
+        # still lines up with the real video for perception below.
+        analysis_pose = as_right_handed(pose, hand)
+        swings = segment_swings(analysis_pose, hand="right")
         if not swings:
             raise ValueError("No swings detected in video")
-        swing_metrics = [asdict(compute_swing_metrics(pose, s, hand="right")) for s in swings]
+        swing_metrics = [asdict(compute_swing_metrics(analysis_pose, s, hand="right")) for s in swings]
 
         # Returns None on failure rather than raising -- perception is
         # supplementary, so losing it degrades the analysis to metrics-only
         # instead of failing the job.
         stage(Stage.WATCHING)
-        observations = analyze_video(video_path, pose, swings)
+        observations = analyze_video(video_path, pose, swings, hand=hand)
 
         stage(Stage.COACHING)
-        feedback = analyze_swings(swing_metrics, observations)
+        feedback = analyze_swings(swing_metrics, observations, hand=hand)
 
         if not _still_ours(session, job):
             return
@@ -270,7 +280,13 @@ def _run_recovered(jobs: list[tuple[str, Path]]) -> None:
 
 @app.post("/videos", response_model=UploadResponse)
 @observe(name="upload_video")
-async def upload_video(background_tasks: BackgroundTasks, file: UploadFile) -> UploadResponse:
+async def upload_video(
+    background_tasks: BackgroundTasks,
+    file: UploadFile,
+    # Optional with a default, so older clients that don't send it keep working.
+    # Literal makes FastAPI reject anything else with a 422 before any work.
+    hand: Hand = Form("right"),
+) -> UploadResponse:
     # Validate before the job row and background task exist, so a bad upload
     # gets an immediate, specific error instead of becoming a job the client
     # only discovers has failed ~30s later behind a polling spinner.
@@ -300,14 +316,14 @@ async def upload_video(background_tasks: BackgroundTasks, file: UploadFile) -> U
 
     session = get_session()
     try:
-        session.add(JobModel(id=job_id, status=JobStatus.PENDING, video_key=video_path.name))
+        session.add(JobModel(id=job_id, status=JobStatus.PENDING, video_key=video_path.name, hand=hand))
         session.commit()
     finally:
         session.close()
 
     background_tasks.add_task(_process_video, job_id, video_path)
 
-    record(metadata={"job_id": job_id})
+    record(metadata={"job_id": job_id, "hand": hand})
     score("upload_outcome", "accepted")
     return UploadResponse(job_id=job_id)
 

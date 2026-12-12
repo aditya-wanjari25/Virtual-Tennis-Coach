@@ -148,8 +148,8 @@ def fake_pipeline(monkeypatch):
     monkeypatch.setattr(main, "extract_pose_sequence", lambda path: "pose")
     monkeypatch.setattr(main, "segment_swings", lambda pose, hand: ["swing"])
     monkeypatch.setattr(main, "compute_swing_metrics", lambda pose, swing, hand: _Metrics())
-    monkeypatch.setattr(main, "analyze_video", lambda path, pose, swings: {"swings": []})
-    monkeypatch.setattr(main, "analyze_swings", lambda metrics, obs: "Turn your shoulders.")
+    monkeypatch.setattr(main, "analyze_video", lambda path, pose, swings, hand: {"swings": []})
+    monkeypatch.setattr(main, "analyze_swings", lambda metrics, obs, hand: "Turn your shoulders.")
 
 
 class _Metrics:
@@ -175,7 +175,7 @@ def test_a_late_result_does_not_overwrite_a_timeout(db, fake_pipeline, monkeypat
     told it failed. It must not flip the job back to done."""
     _add(db, "job", "pending")
 
-    def coach_after_timeout(metrics, obs):
+    def coach_after_timeout(metrics, obs, hand):
         # While "hung" here, a poll times the job out from another session.
         session = db()
         job = session.get(JobModel, "job")

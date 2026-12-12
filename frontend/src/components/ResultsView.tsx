@@ -95,6 +95,8 @@ function ResultsHeader({ job, fileName }: { job: Job; fileName: string | null })
               {job.swing_count} {job.swing_count === 1 ? 'swing' : 'swings'} analyzed
             </span>
           )}
+          <span className="text-fg-faint">·</span>
+          <span>{job.hand === 'left' ? 'Left-handed' : 'Right-handed'}</span>
           {!Number.isNaN(created.getTime()) && (
             <>
               <span className="text-fg-faint">·</span>

@@ -15,7 +15,13 @@ export function StatusView({ job, fileName, onReset }: { job: Job; fileName: str
       <ErrorPanel
         title="We couldn't analyze this one"
         detail={job.error}
-        hint="Most often this means no swings were detected. Check that your whole body is in frame and the camera is behind the baseline."
+        // Only for the error it explains. Timeouts and interrupted runs carry
+        // their own advice in job.error, and this hint would contradict them.
+        hint={
+          job.error?.startsWith('No swings detected')
+            ? 'Check that your whole body is in frame and the camera is behind the baseline.'
+            : undefined
+        }
         onReset={onReset}
       />
     )

@@ -14,12 +14,13 @@ import {
   Upload,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import type { Hand } from '../api'
 import { UploadZone } from './UploadZone'
 import { Card, Eyebrow } from './ui'
 import { btn } from './styles'
 
 interface LandingProps {
-  onFileSelected: (file: File) => void
+  onFileSelected: (file: File, hand: Hand) => void
   uploading: boolean
   uploadError: string | null
 }
@@ -324,7 +325,7 @@ const FAQS = [
   },
   {
     q: 'I’m left-handed. Will it work?',
-    a: 'Not reliably yet: the analysis currently assumes a right-handed player. Left-handed support is on the list.',
+    a: 'Yes. Choose “Left-handed” on the upload card. Your movement is mirrored before it’s measured, so it’s analyzed exactly as carefully as a right-hander’s, and the coach talks about your actual sides.',
   },
   {
     q: 'Why are the swing bars relative instead of real numbers?',

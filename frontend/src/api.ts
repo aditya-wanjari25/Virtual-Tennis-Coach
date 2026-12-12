@@ -29,6 +29,7 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 
 export type JobStatus = "pending" | "processing" | "done" | "error"
 export type Stage = "tracking" | "watching" | "coaching"
+export type Hand = "right" | "left"
 
 export interface Job {
   id: string
@@ -38,11 +39,13 @@ export interface Job {
   feedback: string | null
   error: string | null
   swing_count: number | null
+  hand: Hand
 }
 
-export async function uploadVideo(file: File): Promise<{ job_id: string }> {
+export async function uploadVideo({ file, hand }: { file: File; hand: Hand }): Promise<{ job_id: string }> {
   const formData = new FormData()
   formData.append("file", file)
+  formData.append("hand", hand)
 
   const res = await fetch(`${API_BASE_URL}/videos`, { method: "POST", body: formData })
   if (!res.ok) {

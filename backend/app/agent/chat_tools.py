@@ -17,6 +17,7 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
 from app.db import get_session
+from app.analysis.handedness import describe
 from app.guardrails.containment import contain
 from app.models import JobModel
 
@@ -66,7 +67,10 @@ def get_swing_metrics(swing_number: int, state: Annotated[dict, InjectedState]) 
     if m is None:
         n = len(job.metrics) if job and job.metrics else 0
         return f"No metrics for swing {swing_number}. This video has {n} swing(s)."
-    return json.dumps(m, indent=2)
+    # Handedness rides along with every metrics lookup: for a left-hander the
+    # angle signs are in the mirrored convention, and the model can't know that
+    # from the numbers alone.
+    return f"{describe(job.hand)}\n{json.dumps(m, indent=2)}"
 
 
 @tool
@@ -116,7 +120,7 @@ def rewatch_swing(swing_number: int, question: str, state: Annotated[dict, Injec
     if video_path is None:
         return "The video file for this session is no longer on disk."
 
-    answer = rewatch(video_path, contact_time_s=float(contact), question=question)
+    answer = rewatch(video_path, contact_time_s=float(contact), question=question, hand=job.hand)
     if not answer:
         return "Could not re-examine the video just now -- the vision service failed."
     return contain(answer, source="gemini-rewatch")

@@ -27,6 +27,7 @@ from typing import Any
 from google import genai
 from langfuse import get_client, observe
 
+from app.analysis.handedness import Hand, describe
 from app.analysis.landmarks import PoseSequence
 from app.analysis.phases import Swing
 
@@ -205,6 +206,7 @@ def analyze_video(
     video_path: str | Path,
     pose: PoseSequence,
     swings: list[Swing],
+    hand: Hand = "right",
 ) -> dict[str, Any] | None:
     """Watch the video and return qualitative observations keyed by swing index.
 
@@ -219,7 +221,10 @@ def analyze_video(
     video_path = Path(video_path)
     contact_times = [float(pose.timestamps_s[s.contact_frame]) for s in swings]
 
+    # Gemini sees the real, unmirrored video, so unlike the metrics it has to be
+    # told -- otherwise it calls a left-hander's forehand a backhand.
     prompt = (
+        f"{describe(hand)} "
         f"The clip contains {len(contact_times)} groundstrokes. Ball contact happens at "
         f"{', '.join(f'{t:.2f}s' for t in contact_times)}. "
         f"Number them 1 to {len(contact_times)} in that order and analyze each. "
@@ -255,6 +260,7 @@ def rewatch(
     video_path: str | Path,
     contact_time_s: float,
     question: str,
+    hand: Hand = "right",
     pre_s: float = 1.2,
     post_s: float = 0.9,
 ) -> str | None:
@@ -280,7 +286,7 @@ def rewatch(
             model=MODEL,
             system_instruction=REWATCH_SYSTEM_INSTRUCTION,
             input=[
-                {"type": "text", "text": question},
+                {"type": "text", "text": f"{describe(hand)}\n\n{question}"},
                 {
                     "type": "video",
                     "data": video_b64,

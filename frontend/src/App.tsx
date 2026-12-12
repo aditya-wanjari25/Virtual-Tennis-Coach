@@ -62,9 +62,9 @@ function App() {
       <main className="flex-1">
         {jobId === null ? (
           <Landing
-            onFileSelected={(file) => {
+            onFileSelected={(file, hand) => {
               setFileName(file.name)
-              uploadMutation.mutate(file)
+              uploadMutation.mutate({ file, hand })
             }}
             uploading={uploadMutation.isPending}
             uploadError={uploadMutation.isError ? uploadMutation.error.message : null}

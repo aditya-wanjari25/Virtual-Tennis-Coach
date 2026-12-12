@@ -22,6 +22,10 @@ class JobModel(Base):
     # the client needs something more informative than a spinner.
     stage: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    # Which hand holds the racket. Stored, not just passed through, because a
+    # recovered job is re-run from this row and chat needs it to read metrics.
+    hand: Mapped[str] = mapped_column(String, nullable=False, default="right", server_default="right")
+
     # Recovery bookkeeping (see app/jobs.py). attempts counts runs that have
     # started, so startup recovery can cap retries of a video that keeps killing
     # the process; started_at is when the CURRENT run began, for the timeout.
