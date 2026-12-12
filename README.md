@@ -1,10 +1,12 @@
 # Virtual Tennis Coach
 
-**Live: [virtual-tennis-coach.fly.dev](https://virtual-tennis-coach.fly.dev)** — the machine scales to zero when idle, so the first request takes ~18s to wake it.
+**Live: [virtual-tennis-coach.fly.dev](https://virtual-tennis-coach.fly.dev)** 
 
 Upload a video of your groundstrokes and get specific, measured coaching feedback — then ask follow-up questions about it.
 
 A computer-vision pipeline measures your body mechanics frame by frame, a vision model watches what the measurements can't see, and a language model turns both into coaching you can act on.
+
+![Results page: the clip plays with the tracked skeleton drawn over the player, racket arm highlighted, next to the coach's prioritized feedback](docs/demo.gif)
 
 **Stack** — React 19 · TypeScript · Vite · Tailwind 4 · FastAPI · Python 3.13 · MediaPipe · OpenCV · NumPy · Claude Sonnet 5 · Claude Haiku 4.5 · Gemini 3.8 Flash · LangGraph · PostgreSQL · SQLAlchemy · Alembic · Langfuse · Docker · Fly.io
 
@@ -24,6 +26,8 @@ A computer-vision pipeline measures your body mechanics frame by frame, a vision
 
 **Video playback with contact markers.** Your clip plays back in the browser with markers at each detected contact point, alongside a per-swing breakdown.
 
+**Skeleton overlay.** The pose the metrics were measured from is drawn over your video, frame-locked to playback, with the racket arm highlighted, so you can check the tracking yourself instead of taking the numbers on trust.
+
 **Follow-up chat.** A LangGraph agent answers questions about the analysis using three tools: look up a swing's metrics, look up what was observed, or re-watch a specific swing — which sends that swing's clip back to Gemini with your question attached. Conversations persist in Postgres.
 
 **Staged progress.** Analysis runs as a background job with live stages (`tracking` → `watching` → `coaching`), so the UI shows real progress instead of a spinner.
@@ -31,29 +35,6 @@ A computer-vision pipeline measures your body mechanics frame by frame, a vision
 **Input and output guardrails.** Uploads are checked for type, size, codec, duration, resolution and frame count before any work starts. Chat messages are screened by Claude Haiku, with injury and off-topic questions redirected rather than answered. Feedback is reviewed against its own evidence before it reaches you, with one repair attempt if it fails.
 
 **Full tracing.** Every model call, tool call and guardrail decision is traced to Langfuse with token usage, so cost and behaviour are visible per request.
-
----
-
-## How it works
-
-Analysis takes tens of seconds, so an upload returns a job id immediately and the client polls for the result.
-
-```
-POST /videos                 → job_id, right away
-  ├─ guardrails: type, size, duration, codec, resolution, frames
-  ├─ stream to disk, INSERT jobs (status=pending)
-  └─ schedule a background task
-
-   [background]
-     stage=tracking   pose extraction → swing segmentation → metrics
-     stage=watching   Gemini watches the clip
-     stage=coaching   Claude writes the feedback, reviewed before it ships
-     status=done
-
-GET  /videos/{id}            → client polls until done
-GET  /videos/{id}/swings     → per-swing breakdown
-POST /videos/{id}/chat       → follow-up questions
-```
 
 ---
 
