@@ -33,9 +33,10 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from psycopg_pool import ConnectionPool
 
 from app.agent.chat_tools import CHAT_TOOLS
-from app.db import libpq_url
+from app.db import get_session, libpq_url
 from app.guardrails.classify import REFUSALS, ChatVerdict, screen_chat_message
-from app.guardrails.containment import CONTAINMENT_FRAMING
+from app.guardrails.containment import CONTAINMENT_FRAMING, contain
+from app.models import JobModel
 from app.tracing import record
 
 MODEL = "claude-sonnet-5"
@@ -69,6 +70,55 @@ Two things to carry over from the original feedback:
 # model needs the same framing as the analysis call -- without it the tags are
 # just noise in a tool result.
 SYSTEM_PROMPT = f"{_SYSTEM_PROMPT}\n{CONTAINMENT_FRAMING}"
+
+
+def system_prompt_for(feedback: str | None) -> str:
+    """The chat system prompt for one job, with the feedback it refers to.
+
+    The base prompt tells the model "you already gave them written feedback;
+    they can see it". Until this existed that was untrue from the model's side:
+    the feedback was in the database and on the player's screen, but in none of
+    the chat's context. Asked "why does that matter?" or "what should I work on
+    first?", the model had to reconstruct what it had probably said from the
+    metrics -- or invent it.
+
+    Up front rather than behind a tool: it's ~300 words and relevant to nearly
+    every question, so a tool would be called almost every turn, and a model
+    that forgot to call it would answer about feedback it hadn't read.
+
+    Contained, because it is model-written text built partly from Gemini's
+    observations of the video, so it can carry what the video carried.
+    Appended after the static prompt so the shared prefix stays cacheable.
+    """
+    if not feedback:
+        return (
+            f"{SYSTEM_PROMPT}\n"
+            "The written feedback for this video isn't available. If the player refers "
+            "to it, say you can't see it and answer from the metrics and observations."
+        )
+    return (
+        f"{SYSTEM_PROMPT}\n"
+        "THE FEEDBACK YOU ALREADY GAVE THIS PLAYER. It is what they are looking at, so "
+        'when they say "that", "point 2" or "the drill", this is what they mean. Use it '
+        "to understand the question; don't repeat it back wholesale.\n"
+        f"{contain(feedback, source='coaching-feedback')}"
+    )
+
+
+def _prompt_messages(state: "ChatState") -> list[AnyMessage]:
+    """Everything the chat model sees on one call: the job's system prompt, then
+    the conversation so far (including earlier tool calls and their results)."""
+    prompt = system_prompt_for(_feedback_for(state["job_id"]))
+    return [SystemMessage(content=prompt), *state["messages"]]
+
+
+def _feedback_for(job_id: str) -> str | None:
+    session = get_session()
+    try:
+        job = session.get(JobModel, job_id)
+        return job.feedback if job else None
+    finally:
+        session.close()
 
 
 class ChatState(TypedDict):
@@ -131,7 +181,14 @@ def _graph():
     def agent(state: ChatState) -> dict:
         # System prompt is prepended per call rather than stored in state, so it
         # stays editable without rewriting every checkpointed conversation.
-        response = model.invoke([SystemMessage(content=SYSTEM_PROMPT), *state["messages"]])
+        #
+        # The feedback is read from the job row here, by the job_id already in
+        # state. Passing it in through the run's `configurable` looked neater but
+        # was checked and rejected: LangGraph writes configurable values into
+        # every checkpoint's metadata, which would copy the feedback into each
+        # saved step of the conversation. One primary-key read per model call is
+        # noise next to the model call itself.
+        response = model.invoke(_prompt_messages(state))
         return {"messages": [response]}
 
     graph = StateGraph(ChatState)
