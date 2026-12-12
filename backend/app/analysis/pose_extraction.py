@@ -52,6 +52,7 @@ def extract_pose_frames(
     )
 
     frames_out = []
+    last_ms = -1
     with PoseLandmarker.create_from_options(options) as landmarker:
         frame_idx = 0
         while True:
@@ -71,7 +72,8 @@ def extract_pose_frames(
 
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            timestamp_ms = int((frame_idx / fps) * 1000)
+            timestamp_ms = _frame_timestamp_ms(cap, frame_idx, fps, last_ms)
+            last_ms = timestamp_ms
 
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
@@ -88,6 +90,27 @@ def extract_pose_frames(
 
     cap.release()
     return frames_out
+
+
+def _frame_timestamp_ms(cap: cv2.VideoCapture, frame_idx: int, fps: float, last_ms: int) -> int:
+    """When the frame just read is shown, in ms from the start of the video.
+
+    The decoder's own timestamp, not frame_idx / fps. CAP_PROP_FPS is the
+    container's AVERAGE rate, and phone footage routinely disagrees with it: an
+    iPhone clip of 149 frames at exactly 30fps reported 27.85, which stretched
+    every timestamp by 7.7% -- contact times, the moments Gemini was asked to
+    look at, and the skeleton overlay all drifted later through the clip.
+
+    frame_idx / fps stays as the fallback for a backend that doesn't report
+    position. MediaPipe's VIDEO mode rejects a timestamp that doesn't increase,
+    so a duplicate or backwards one is nudged forward a millisecond.
+    """
+    pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+    if pos_ms > 0 or frame_idx == 0:
+        ts = int(round(pos_ms))
+    else:
+        ts = int(frame_idx / fps * 1000)
+    return max(ts, last_ms + 1)
 
 
 def extract_pose_sequence(

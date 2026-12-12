@@ -109,3 +109,26 @@ export async function getChatHistory(jobId: string): Promise<ChatMessage[]> {
   }
   return res.json()
 }
+
+/** The pose MediaPipe tracked, frame by frame, for the skeleton overlay. */
+export interface PoseTrack {
+  version: number
+  fps: number
+  /** Joint names; xy is laid out in this order. */
+  joints: string[]
+  /** Seconds into the video, one per frame with a detected pose (ascending). */
+  t: number[]
+  /** Per frame: flat [x0, y0, x1, y1, ...], normalized 0-1 to the video frame.
+   *  null where the tracker wasn't confident about that joint. */
+  xy: (number | null)[][]
+}
+
+/** null when the analysis has no track -- ones from before tracks were kept. */
+export async function getPoseTrack(jobId: string): Promise<PoseTrack | null> {
+  const res = await fetch(`${API_BASE_URL}/videos/${jobId}/pose`)
+  if (res.status === 404) return null
+  if (!res.ok) {
+    throw new Error(`Could not load pose track (${res.status})`)
+  }
+  return res.json()
+}

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, Eye, Link2, Sparkles, Video } from 'lucide-react'
+import { Check, Eye, Link2, PersonStanding, Sparkles, Video } from 'lucide-react'
 import { useRef, useState, type RefObject } from 'react'
 import Markdown from 'react-markdown'
-import { getSwings, videoUrl, type Job, type Swing } from '../api'
+import { getPoseTrack, getSwings, videoUrl, type Hand, type Job, type Swing } from '../api'
 import { ChatPanel } from './ChatPanel'
+import { SkeletonOverlay } from './SkeletonOverlay'
 import { Card, CardHeader } from './ui'
 import { btn } from './styles'
 
@@ -49,7 +50,7 @@ export function ResultsView({ job, fileName }: { job: Job; fileName: string | nu
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="lg:sticky lg:top-24 lg:self-start">
-          <VideoPanel jobId={job.id} swings={swings ?? []} selected={current?.index} onSelect={seekTo} videoRef={videoRef} />
+          <VideoPanel jobId={job.id} hand={job.hand} swings={swings ?? []} selected={current?.index} onSelect={seekTo} videoRef={videoRef} />
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
@@ -141,14 +142,18 @@ function FeedbackCard({ feedback }: { feedback: string | null }) {
   )
 }
 
+const SKELETON_KEY = 'vtc.skeleton'
+
 function VideoPanel({
   jobId,
+  hand,
   swings,
   selected,
   onSelect,
   videoRef,
 }: {
   jobId: string
+  hand: Hand
   swings: Swing[]
   selected: number | undefined
   onSelect: (swing: Swing) => void
@@ -156,6 +161,21 @@ function VideoPanel({
 }) {
   const [duration, setDuration] = useState(0)
   const [playhead, setPlayhead] = useState(0)
+  const [showSkeleton, setShowSkeleton] = useState(() => localStorage.getItem(SKELETON_KEY) !== 'off')
+
+  // Written once when the analysis finishes, so it never needs refetching.
+  const { data: track } = useQuery({
+    queryKey: ['pose', jobId],
+    queryFn: () => getPoseTrack(jobId),
+    staleTime: Infinity,
+    retry: false,
+  })
+
+  function toggleSkeleton() {
+    const next = !showSkeleton
+    setShowSkeleton(next)
+    localStorage.setItem(SKELETON_KEY, next ? 'on' : 'off')
+  }
 
   return (
     <Card className="overflow-hidden">
@@ -164,7 +184,7 @@ function VideoPanel({
       <div className="p-4 sm:p-5">
         {/* Phone footage is portrait, so cap the height rather than letting a
             tall strip push everything else below the fold. */}
-        <div className="overflow-hidden rounded-xl bg-black">
+        <div className="relative overflow-hidden rounded-xl bg-black">
           <video
             ref={videoRef}
             src={videoUrl(jobId)}
@@ -176,9 +196,33 @@ function VideoPanel({
             // on mount, before this element existed, so listeners never attached.
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
             onTimeUpdate={(e) => setPlayhead(e.currentTarget.currentTime)}
-            className="mx-auto max-h-[60vh] w-full object-contain lg:max-h-[calc(100vh-22rem)]"
+            // block: an inline <video> leaves a baseline gap under it, and
+            // the overlay must cover exactly the video's box.
+            className="mx-auto block max-h-[60vh] w-full object-contain lg:max-h-[calc(100vh-22rem)]"
           />
+          {track && <SkeletonOverlay videoRef={videoRef} track={track} hand={hand} visible={showSkeleton} />}
         </div>
+
+        {/* Only for analyses that kept their pose track (older ones didn't). */}
+        {track && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <button
+              onClick={toggleSkeleton}
+              aria-pressed={showSkeleton}
+              className={`${btn.sm} inline-flex items-center gap-2 rounded-full border font-medium transition-colors
+                ${showSkeleton ? 'border-accent/40 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-muted hover:text-fg'}`}
+            >
+              <PersonStanding className="h-4 w-4" />
+              {showSkeleton ? 'Tracking on' : 'Show tracking'}
+            </button>
+            {showSkeleton && (
+              <span className="flex items-center gap-1.5 text-xs text-fg-muted">
+                <span className="h-2.5 w-2.5 rounded-full bg-ball ring-1 ring-black/20" />
+                Racket arm · what the metrics measured
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Contact markers. Sits under the video rather than overlaying the
             native controls, which would fight with them on mobile. */}

@@ -43,6 +43,28 @@ def test_extraction_is_unaffected_when_under_the_budget(clip: Path):
     assert len(full) == len(extract_pose_frames(clip))
 
 
+@requires_pose_model
+def test_timestamps_come_from_the_frames_not_the_average_rate(media: Path):
+    """A clip whose frames aren't evenly spaced -- 30fps, then a one-second
+    gap -- so its average rate (what CAP_PROP_FPS reports) is wrong for every
+    frame. Phone footage does this; frame_idx / fps put contact times late."""
+    import subprocess
+
+    vfr = media / "vfr.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+         "-i", "testsrc=duration=1:size=320x240:rate=30",
+         "-vf", "setpts='(N/30+gte(N,15))/TB'", "-fps_mode", "vfr",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(vfr)],
+        check=True, capture_output=True,
+    )
+    frames = extract_pose_frames(vfr)
+    stamps = [f["timestamp_ms"] for f in frames]
+    assert stamps == sorted(set(stamps))           # strictly increasing
+    assert abs(stamps[14] - 467) <= 2               # 14/30 s, before the gap
+    assert abs(stamps[15] - 1500) <= 2              # 15/30 s + the 1s gap
+
+
 # --- the storage path guard -------------------------------------------------
 
 def test_stored_video_resolves_a_real_file(tmp_path: Path, monkeypatch):

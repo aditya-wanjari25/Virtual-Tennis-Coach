@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from langfuse import get_client, observe
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,7 @@ from app.agent.analyst import analyze as analyze_swings
 from app.agent.chat import ask as chat_ask, close_pools, history as chat_history
 from app.analysis.handedness import Hand, as_right_handed
 from app.analysis.metrics import compute_swing_metrics
+from app.analysis.overlay import pose_track, save_track, track_path
 from app.analysis.perception import analyze_video
 from app.analysis.phases import segment_swings
 from app.analysis.pose_extraction import extract_pose_sequence
@@ -205,6 +206,12 @@ def _process_video(job_id: str, video_path: Path) -> None:
 
         if not _still_ours(session, job):
             return
+        # For the results page's skeleton overlay. Supplementary, like
+        # perception: an analysis without it is still a complete analysis.
+        try:
+            save_track(pose_track(pose), track_path(STORAGE_DIR, job_id))
+        except Exception:
+            logger.warning("Could not save pose track for %s", job_id, exc_info=True)
         # Persist the evidence, not just the conclusion: chat grounds follow-up
         # questions in these, and without them the feedback is unauditable.
         job.metrics = swing_metrics
@@ -461,6 +468,41 @@ async def get_video_file(job_id: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Video file is no longer available")
 
     return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/videos/{job_id}/pose")
+async def get_pose_track(job_id: str) -> Response:
+    """The pose track behind the analysis, for the skeleton overlay.
+
+    Stored gzipped and sent as-is with Content-Encoding: gzip, so the browser
+    inflates it and the server never does: a 90s clip's track is ~5x smaller
+    on the wire this way. 404 for analyses from before tracks were kept, which
+    the UI reads as "no overlay for this one".
+    """
+    session = get_session()
+    try:
+        if session.get(JobModel, job_id) is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+    finally:
+        session.close()
+
+    # job_id came from the URL, but it has just matched a row, and ids are
+    # server-generated UUIDs -- so it can't name a path outside STORAGE_DIR.
+    path = track_path(STORAGE_DIR, job_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No pose track for this analysis")
+
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/json",
+        headers={
+            "Content-Encoding": "gzip",
+            # Not cached by the browser: a re-analysis or backfill rewrites
+            # the file, and a stale track is a skeleton out of step with the
+            # video. It's small, and the UI holds it for the page's lifetime.
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 class ChatRequest(BaseModel):
