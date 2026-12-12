@@ -20,6 +20,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 # Keep the suite out of the real Langfuse project. Set before any app import,
 # because the client reads this when it is first constructed -- without it,
@@ -134,3 +139,33 @@ class FakeUpload:
         take = min(size, self.chunk_cap, self.remaining)
         self.remaining -= take
         return b"x" * take
+
+
+# --- database -----------------------------------------------------------------
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_json(_type, _compiler, **_kw):
+    """The jobs table's only Postgres-specific type. Plain JSON is enough for
+    SQLite to store it, and nothing under test queries inside it."""
+    return "JSON"
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path: Path):
+    """An in-memory database and a storage dir, swapped into app.main.
+
+    SQLite rather than Postgres so the suite needs no database server. It also
+    means no test can reach a developer's real database through app.main --
+    which an earlier version of the handedness tests did.
+
+    Returns the session factory; call it for a session.
+    """
+    from app import main
+    from app.db import Base
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    make_session = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(main, "get_session", make_session)
+    monkeypatch.setattr(main, "STORAGE_DIR", tmp_path)
+    return make_session

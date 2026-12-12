@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import DateTime, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,3 +46,27 @@ class JobModel(Base):
     # analysis so chat's rewatch_swing tool can re-examine a specific swing.
     # Becomes an S3 key when storage moves off local disk.
     video_key: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class UsageEvent(Base):
+    """One billable action (an accepted analysis, a chat message), for rate
+    limiting. See app/guardrails/rate_limit.py.
+
+    A table rather than counters in memory: limits must survive the restarts
+    Fly's auto-stop causes, or stopping the machine would reset everyone's
+    allowance. Rows are pruned at startup once they're past every window.
+    """
+
+    __tablename__ = "usage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    # Keyed hash of the client IP, never the IP itself -- we only need to tell
+    # clients apart, not know who they are.
+    client_key: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+    # Every query is "events of this kind [for this client] since T".
+    __table_args__ = (Index("ix_usage_events_kind_client_created", "kind", "client_key", "created_at"),)

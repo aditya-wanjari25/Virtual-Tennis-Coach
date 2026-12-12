@@ -161,21 +161,9 @@ def test_prompts_name_the_hand():
 
 # --- the pipeline uses the stored hand --------------------------------------
 
-def test_pipeline_mirrors_and_informs_models_for_left_handers(monkeypatch, tmp_path: Path):
+def test_pipeline_mirrors_and_informs_models_for_left_handers(db, monkeypatch, tmp_path: Path):
     """Read from the job row, so a recovered re-run keeps the player's hand."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy.pool import StaticPool
-
-    import tests.test_job_recovery  # noqa: F401 -- registers the SQLite JSONB shim
-    from app.db import Base
-
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    make_session = sessionmaker(bind=engine, expire_on_commit=False)
-    monkeypatch.setattr(main, "get_session", make_session)
-
-    session = make_session()
+    session = db()
     session.add(JobModel(id="job", status="pending", video_key="job.mp4", hand="left",
                          created_at=datetime.now(timezone.utc)))
     session.commit()
@@ -203,11 +191,10 @@ def test_pipeline_mirrors_and_informs_models_for_left_handers(monkeypatch, tmp_p
     _assert_same_metrics(seen["metrics"], _metrics(_right_handed_swing()))
 
 
-# Only values that fail validation: anything accepted would reach the real
-# handler and the developer's database. (An empty field counts as "not sent"
-# to FastAPI and falls back to "right", which is the behaviour we want.)
+# An empty field counts as "not sent" to FastAPI and falls back to "right",
+# which is the behaviour we want, so it isn't listed here.
 @pytest.mark.parametrize("bad", ["Left", "ambidextrous"])
-def test_upload_rejects_an_unknown_hand(bad, clip: Path):
+def test_upload_rejects_an_unknown_hand(bad, db, clip: Path):
     from fastapi.testclient import TestClient
 
     client = TestClient(main.app)

@@ -1,10 +1,7 @@
 """Tests for recovering jobs a dead process left unfinished, and for timing out
 jobs that hang in a live one (app/jobs.py, wired up in app/main.py).
 
-The DB-backed tests run against in-memory SQLite rather than Postgres so the
-suite needs no database server. The only Postgres-specific thing the jobs table
-uses is JSONB, which is compiled as plain JSON for SQLite below; the recovery
-logic itself is ordinary SQL.
+The DB-backed tests use the in-memory SQLite `db` fixture from conftest.py.
 """
 
 from __future__ import annotations
@@ -14,14 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
 from app import main
-from app.db import Base
 from app.jobs import (
     INTERRUPTED_TOO_OFTEN,
     TIMED_OUT,
@@ -30,11 +20,6 @@ from app.jobs import (
     plan_recovery,
 )
 from app.models import JobModel
-
-
-@compiles(JSONB, "sqlite")
-def _jsonb_as_json(_type, _compiler, **_kw):
-    return "JSON"
 
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
@@ -84,19 +69,6 @@ def test_a_job_with_no_start_time_does_not_time_out():
 
 
 # --- against a database -----------------------------------------------------
-
-@pytest.fixture
-def db(monkeypatch, tmp_path: Path):
-    """In-memory DB plus a storage dir, both swapped into app.main."""
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
-    make_session = sessionmaker(bind=engine, expire_on_commit=False)
-    monkeypatch.setattr(main, "get_session", make_session)
-    monkeypatch.setattr(main, "STORAGE_DIR", tmp_path)
-    return make_session
-
 
 def _add(db, job_id: str, status: str, attempts: int = 0, video: bool = True, **fields) -> None:
     session = db()

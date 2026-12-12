@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -43,6 +43,7 @@ from app.guardrails import (
     stream_to_disk,
     validate_video_file,
 )
+from app.guardrails import rate_limit
 from app.jobs import TIMED_OUT, UNFINISHED, is_timed_out, plan_recovery
 from app.models import JobModel
 from app.tracing import record, score
@@ -83,6 +84,13 @@ async def lifespan(app: FastAPI):
     _purge_old_videos()
     # After the purge, so a job whose video was just purged is failed with a
     # clear reason rather than re-run against a missing file.
+    # Old usage events are past every limit window; nothing reads them again.
+    try:
+        with get_session() as session:
+            rate_limit.prune(session)
+    except Exception:
+        logger.exception("Pruning usage events failed; continuing")
+
     # Best-effort: a failure here must not stop the app from booting. Unrecovered
     # jobs stay stuck (the pre-recovery behaviour) and get another chance at the
     # next start, whereas a crash here would take uploads, chat and the health
@@ -267,6 +275,18 @@ def _recover_interrupted_jobs() -> list[tuple[str, Path]]:
     return requeue
 
 
+def _enforce(session, limits, key: str) -> None:
+    """Rate-limit check as an HTTP 429. Retry-After lets well-behaved clients
+    (and our own UI's copy) know when to come back instead of guessing."""
+    try:
+        rate_limit.check(session, limits, key)
+    except rate_limit.RateLimited as e:
+        logger.info("Rate limited (%s): %s", key[:8], e.message)
+        record(output=e.message, metadata={"retry_after_s": e.retry_after_s})
+        score("rate_limited", "yes")
+        raise HTTPException(status_code=429, detail=e.message, headers={"Retry-After": str(e.retry_after_s)}) from e
+
+
 def _run_recovered(jobs: list[tuple[str, Path]]) -> None:
     """Re-run recovered jobs one at a time.
 
@@ -281,12 +301,19 @@ def _run_recovered(jobs: list[tuple[str, Path]]) -> None:
 @app.post("/videos", response_model=UploadResponse)
 @observe(name="upload_video")
 async def upload_video(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile,
     # Optional with a default, so older clients that don't send it keep working.
     # Literal makes FastAPI reject anything else with a 422 before any work.
     hand: Hand = Form("right"),
 ) -> UploadResponse:
+    # Limits first, before reading the body: a client that's over its allowance
+    # shouldn't get to push 100 MB at us just to be told no.
+    key = rate_limit.client_key(rate_limit.client_ip(request))
+    with get_session() as session:
+        _enforce(session, rate_limit.UPLOAD_LIMITS, key)
+
     # Validate before the job row and background task exist, so a bad upload
     # gets an immediate, specific error instead of becoming a job the client
     # only discovers has failed ~30s later behind a polling spinner.
@@ -317,7 +344,15 @@ async def upload_video(
     session = get_session()
     try:
         session.add(JobModel(id=job_id, status=JobStatus.PENDING, video_key=video_path.name, hand=hand))
+        # Same commit as the job: an analysis is counted if and only if it exists.
+        # Rejected uploads above don't count -- they cost an ffprobe, not an LLM.
+        rate_limit.record(session, rate_limit.ANALYSIS, key)
         session.commit()
+    except Exception:
+        # Without a row nothing will ever reference this file: not the pipeline,
+        # not recovery, not the retention purge's bookkeeping. Remove it now.
+        video_path.unlink(missing_ok=True)
+        raise
     finally:
         session.close()
 
@@ -440,7 +475,7 @@ class ChatMessage(BaseModel):
 
 
 @app.post("/videos/{job_id}/chat", response_model=ChatMessage)
-async def post_chat(job_id: str, body: ChatRequest) -> ChatMessage:
+async def post_chat(job_id: str, body: ChatRequest, request: Request) -> ChatMessage:
     """Ask a follow-up question about a completed analysis.
 
     Conversation history is held by the LangGraph checkpointer, keyed on
@@ -453,6 +488,13 @@ async def post_chat(job_id: str, body: ChatRequest) -> ChatMessage:
             raise HTTPException(status_code=404, detail="Job not found")
         if job.status != JobStatus.DONE:
             raise HTTPException(status_code=409, detail=f"Analysis is {job.status}, not ready for questions")
+        key = rate_limit.client_key(rate_limit.client_ip(request))
+        _enforce(session, rate_limit.CHAT_LIMITS, key)
+        # Recorded before the call, not after: the model calls cost money whether
+        # or not the turn succeeds, and a failing turn retried in a loop is
+        # exactly the pattern this limit is for.
+        rate_limit.record(session, rate_limit.CHAT, key)
+        session.commit()
     finally:
         session.close()
 
