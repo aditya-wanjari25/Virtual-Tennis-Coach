@@ -67,7 +67,7 @@ jobs:
       - name: Smoke test
         run: |
           for i in $(seq 1 10); do
-            CODE=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" https://virtual-tennis-coach.fly.dev/healthz || echo 000)
+            CODE=$(curl -sS -m 60 -o /dev/null -w "%{http_code}" https://baseline-ai.fly.dev/healthz || echo 000)
             echo "attempt $i: HTTP $CODE"
             [ "$CODE" = "200" ] && exit 0
             sleep 15

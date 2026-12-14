@@ -4,7 +4,7 @@
 # Deploy:   fly deploy
 # Secrets:  fly secrets set ANTHROPIC_API_KEY=... GEMINI_API_KEY=... (etc)
 
-app = "virtual-tennis-coach"
+app = "baseline-ai"
 primary_region = "iad"
 
 [build]
@@ -46,5 +46,5 @@ primary_region = "iad"
 # after the analysis finishes. Without a volume they'd vanish on every deploy,
 # since Fly machine filesystems are ephemeral.
 [[mounts]]
-  source = "tennis_storage"
+  source = "baseline_storage"
   destination = "/app/storage"

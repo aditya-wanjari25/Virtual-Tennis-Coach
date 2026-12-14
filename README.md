@@ -1,6 +1,6 @@
 # baseline.ai
 
-**Live: [virtual-tennis-coach.fly.dev](https://virtual-tennis-coach.fly.dev)** 
+**Live: [baseline-ai.fly.dev](https://baseline-ai.fly.dev)** 
 
 Upload a video of your groundstrokes and get specific, measured coaching feedback — then ask follow-up questions about it.
 

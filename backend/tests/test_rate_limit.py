@@ -106,7 +106,7 @@ def _request(headers: dict[str, str] | None = None, host: str = "10.0.0.1") -> R
 
 
 def test_fly_client_ip_is_trusted_on_fly(monkeypatch):
-    monkeypatch.setenv("FLY_APP_NAME", "virtual-tennis-coach")
+    monkeypatch.setenv("FLY_APP_NAME", "baseline-ai")
     assert client_ip(_request({"Fly-Client-IP": "203.0.113.7"})) == "203.0.113.7"
 
 
