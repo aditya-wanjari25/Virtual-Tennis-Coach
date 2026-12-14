@@ -69,7 +69,7 @@ export function Logo() {
   return (
     <span className="flex items-center gap-2.5">
       <LogoMark />
-      <span className="whitespace-nowrap text-[15px] font-bold tracking-tight text-fg sm:text-[17px]">Virtual Tennis Coach</span>
+      <span className="whitespace-nowrap text-[15px] font-bold tracking-tight text-fg sm:text-[17px]">baseline.ai</span>
     </span>
   )
 }

@@ -9,7 +9,7 @@ const NAV_LINKS = [
   { href: '#faq', label: 'FAQ' },
 ]
 
-const REPO_URL = 'https://github.com/aditya-wanjari25/Virtual-Tennis-Coach'
+const REPO_URL = 'https://github.com/aditya-wanjari25/baseline.ai'
 
 /** Sticky top bar. On the landing page it carries section links and a CTA that
  *  scrolls to the upload card; inside an analysis it offers a new one instead. */
@@ -106,7 +106,7 @@ export function Footer() {
         </div>
 
         <div className="mt-12 flex flex-col gap-2 border-t border-line pt-6 text-xs text-fg-faint sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} Virtual Tennis Coach</p>
+          <p>© {new Date().getFullYear()} baseline.ai</p>
           <p>Training aid, not a substitute for a qualified coach or medical advice.</p>
         </div>
       </div>

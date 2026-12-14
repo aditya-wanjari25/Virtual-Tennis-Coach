@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI):
     close_pools()  # checkpointer connection pools
 
 
-app = FastAPI(title="Virtual Tennis Coach", lifespan=lifespan)
+app = FastAPI(title="baseline.ai", lifespan=lifespan)
 
 # Which browser origins may call this API. Comma-separated env var so the
 # deployed frontend's origin can be set per environment -- hardcoding localhost
