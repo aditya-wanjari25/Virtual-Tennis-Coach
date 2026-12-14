@@ -21,7 +21,6 @@ from typing import Any
 from anthropic import Anthropic
 from langfuse import get_client, observe
 
-from app.agent.prompts import ANALYZE_AND_COACH_SYSTEM_PROMPT
 from app.analysis.handedness import Hand, describe
 from app.guardrails.classify import (
     MEDICAL_FALLBACK,
@@ -30,6 +29,12 @@ from app.guardrails.classify import (
     review_feedback,
 )
 from app.guardrails.containment import contain
+from app.prompts.coaching import (
+    ANALYZE_AND_COACH_SYSTEM_PROMPT,
+    METRICS_HEADER,
+    OBSERVATIONS_HEADER,
+    OBSERVATIONS_UNAVAILABLE,
+)
 from app.tracing import record, score
 
 logger = logging.getLogger(__name__)
@@ -46,7 +51,7 @@ MODEL = "claude-sonnet-5"
 #
 # Env-configurable rather than hardcoded because this is the one setting that
 # trades feedback quality for latency. The prompt asks the model to identify
-# findings, prioritise the top 1-3, then write -- and prompts.py notes that the
+# findings, prioritise the top 1-3, then write -- and prompts/coaching.py notes that the
 # three-call chain was collapsed into one *because* Sonnet does that
 # decomposition internally. So if prioritisation ever looks worse, "medium"
 # (~14s) is the middle setting and this needs no redeploy to try.
@@ -67,21 +72,13 @@ def _evidence(swings: list[dict], observations: dict[str, Any] | None, hand: Han
     # kind of input entirely; see guardrails.containment.
     parts = [
         f"PLAYER: {describe(hand)}",
-        f"MEASURED METRICS (deterministic, from pose tracking):\n{json.dumps(swings, indent=2)}",
+        f"{METRICS_HEADER}\n{json.dumps(swings, indent=2)}",
     ]
 
     if observations:
-        parts.append(
-            "VISUAL OBSERVATIONS (from a model that watched the video; "
-            "perceptual, not measured):\n"
-            + contain(observations, source="gemini-video-perception")
-        )
+        parts.append(f"{OBSERVATIONS_HEADER}\n" + contain(observations, source="gemini-video-perception"))
     else:
-        parts.append(
-            "VISUAL OBSERVATIONS: unavailable for this video -- perception failed or was "
-            "skipped. Work from the metrics alone and do not speculate about anything "
-            "they don't cover."
-        )
+        parts.append(OBSERVATIONS_UNAVAILABLE)
     return "\n\n".join(parts)
 
 

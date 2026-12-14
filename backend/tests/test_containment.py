@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.agent.chat import SYSTEM_PROMPT as CHAT_SYSTEM_PROMPT
 from app.agent.analyst import _evidence
-from app.agent.prompts import ANALYZE_AND_COACH_SYSTEM_PROMPT
-from app.guardrails.containment import CONTAINMENT_FRAMING, TAG, contain
+from app.guardrails.containment import TAG, contain
+from app.prompts.chat import CHAT_SYSTEM_PROMPT
+from app.prompts.coaching import ANALYZE_AND_COACH_SYSTEM_PROMPT
+from app.prompts.containment import CONTAINMENT_FRAMING
 
 
 def test_contain_wraps_a_payload_in_a_labelled_span():

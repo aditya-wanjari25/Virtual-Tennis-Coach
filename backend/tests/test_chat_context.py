@@ -10,7 +10,8 @@ from __future__ import annotations
 from langchain_core.messages import HumanMessage
 
 from app.agent import chat
-from app.agent.chat import SYSTEM_PROMPT, system_prompt_for
+from app.agent.chat import system_prompt_for
+from app.prompts.chat import CHAT_SYSTEM_PROMPT as SYSTEM_PROMPT
 from app.guardrails.containment import TAG
 from app.models import JobModel
 
