@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # falls back to sending the original -- no crash, but a 70x larger upload
     # and a slower call, which is the kind of regression you'd never notice.
     ffmpeg \
-    # curl fetches the pose model below.
+    # curl fetches the pose and object-detection models below.
     curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -42,9 +42,15 @@ WORKDIR /app
 # git. Fetching it at build time keeps the repo light AND keeps the build
 # self-contained -- relying on the local file meant the image only worked when
 # built from a working copy that happened to have it, not from a clean clone.
+#
+# Same for the object detector behind the "is this tennis?" check
+# (guardrails/content.py), 23MB. Version pinned (/1/, not /latest/) so a model
+# update can't silently move the thresholds that were tuned against this one.
 RUN mkdir -p cv_spike/models && \
     curl -fsSL -o cv_spike/models/pose_landmarker_full.task \
-      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task" && \
+    curl -fsSL -o cv_spike/models/efficientdet_lite2.tflite \
+      "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float32/1/efficientdet_lite2.tflite"
 
 # Dependency files first so `uv sync` is cached unless deps change
 COPY backend/pyproject.toml backend/uv.lock ./

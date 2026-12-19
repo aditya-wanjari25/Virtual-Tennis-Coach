@@ -28,11 +28,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Fetch MediaPipe pose model
+      - name: Fetch MediaPipe models
         run: |
           mkdir -p backend/cv_spike/models
           curl -fsSL -o backend/cv_spike/models/pose_landmarker_full.task \
             "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"
+          curl -fsSL -o backend/cv_spike/models/efficientdet_lite2.tflite \
+            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float32/1/efficientdet_lite2.tflite"
 
       - uses: astral-sh/setup-uv@v5
         with:
