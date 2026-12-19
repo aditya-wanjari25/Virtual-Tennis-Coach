@@ -45,6 +45,7 @@ from app.guardrails import (
     validate_video_file,
 )
 from app.guardrails import rate_limit
+from app.guardrails.content import NOT_TENNIS, check_tennis
 from app.jobs import TIMED_OUT, UNFINISHED, is_timed_out, plan_recovery
 from app.models import JobModel
 from app.tracing import fail, job_session, record, score, step
@@ -195,6 +196,17 @@ def _run_analysis(job_id: str, video_path: Path) -> None:
         hand = job.hand
 
         stage(Stage.TRACKING)
+        # Before anything else, and before any paid call: is this tennis at
+        # all? See guardrails/content.py. Part of the tracking stage rather
+        # than a stage of its own -- to the player it's all "looking at the
+        # video", and a rejection reads the same either way.
+        with step("tennis_check"):
+            verdict = check_tennis(video_path)
+            record(output=verdict.summary())
+        logger.info("Tennis check for %s: %s", job_id, verdict.summary())
+        if not verdict.is_tennis:
+            raise ValueError(NOT_TENNIS)
+
         # The CPU stages get spans of their own: they are most of an analysis's
         # wall time, and without them a trace shows only the model calls.
         with step("pose_extraction"):
