@@ -14,8 +14,11 @@ failed job rather than a 500, so the exposure is different.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
-from langfuse import get_client
+from langfuse import get_client, propagate_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -45,3 +48,63 @@ def score(name: str, value: str) -> None:
         get_client().score_current_span(name=name, value=value, data_type="CATEGORICAL")
     except Exception:
         logger.debug("Could not record span score", exc_info=True)
+
+
+def fail(message: str) -> None:
+    """Mark the current span as an error.
+
+    For failures the code catches and handles itself. Langfuse only sees an
+    exception that escapes an @observe'd function, so a job that fails and
+    records the error on its row would otherwise trace as a success.
+    """
+    record(level="ERROR", status_message=message[:500])
+
+
+@contextmanager
+def _guarded(make_cm) -> Iterator[None]:
+    """Enter a Langfuse context manager without letting Langfuse fail the body.
+
+    If entering or leaving the context fails, the body still runs and its own
+    exceptions still propagate unchanged: only the tracing is lost.
+    """
+    try:
+        cm = make_cm()
+        cm.__enter__()
+    except Exception:
+        logger.debug("Could not open tracing context", exc_info=True)
+        yield
+        return
+    try:
+        yield
+    except BaseException as e:
+        try:
+            cm.__exit__(type(e), e, e.__traceback__)
+        except Exception:
+            logger.debug("Could not close tracing context", exc_info=True)
+        raise
+    else:
+        try:
+            cm.__exit__(None, None, None)
+        except Exception:
+            logger.debug("Could not close tracing context", exc_info=True)
+
+
+def job_session(job_id: str) -> Any:
+    """Group everything traced inside this block under the job's Langfuse session.
+
+    One video's upload, analysis and every chat turn are separate traces (they
+    happen in separate requests). Tagging them all with session_id=job_id lets
+    Langfuse show them together as one session. Applies to the current span and
+    every span opened inside the block.
+    """
+    return _guarded(lambda: propagate_attributes(session_id=job_id))
+
+
+def step(name: str) -> Any:
+    """A child span timing one stage of work that isn't a model call.
+
+    Input and output aren't captured automatically: these stages pass pose
+    arrays around, which are large and useless in a trace. Use record() inside
+    the block to attach a small summary instead.
+    """
+    return _guarded(lambda: get_client().start_as_current_observation(name=name, as_type="span"))

@@ -38,7 +38,7 @@ from app.guardrails.classify import REFUSALS, ChatVerdict, screen_chat_message
 from app.guardrails.containment import contain
 from app.models import JobModel
 from app.prompts.chat import CHAT_SYSTEM_PROMPT, FEEDBACK_PREAMBLE, FEEDBACK_UNAVAILABLE
-from app.tracing import record
+from app.tracing import job_session, record
 
 MODEL = "claude-sonnet-5"
 
@@ -211,11 +211,17 @@ def ask(job_id: str, message: str) -> str:
     History is loaded and saved automatically by the checkpointer, keyed on
     thread_id -- so the caller passes only the new message, not the transcript.
     """
-    config = {"configurable": {"thread_id": job_id}}
     # job_id on the span is what makes a trace findable from a support
     # question: without it there is no way back from "this answer was wrong"
-    # to the turn that produced it.
+    # to the turn that produced it. The session groups the turn with the
+    # video's upload and analysis.
     record(input=message, metadata={"job_id": job_id})
+    with job_session(job_id):
+        return _turn(job_id, message)
+
+
+def _turn(job_id: str, message: str) -> str:
+    config = {"configurable": {"thread_id": job_id}}
 
     # Screened before the agent runs, so a refused message never reaches the
     # model, the tools, or the video. The refusal is recorded as a real turn

@@ -142,6 +142,32 @@ def test_a_run_is_counted_and_stamped(db, fake_pipeline):
     assert job.started_at is not None
 
 
+def test_a_failed_job_is_marked_as_an_error_in_the_trace(db, fake_pipeline, monkeypatch):
+    """The pipeline catches its own exceptions to record them on the job row, so
+    Langfuse never sees them raised. Without an explicit mark, a failed job
+    traces exactly like a successful one."""
+    _add(db, "job", "pending")
+    marked: list[str] = []
+    monkeypatch.setattr(main, "fail", marked.append)
+    monkeypatch.setattr(main, "segment_swings", lambda pose, hand: [])
+
+    main._process_video("job", main.STORAGE_DIR / "job.mp4")
+
+    assert _get(db, "job").status == "error"
+    assert marked == ["No swings detected in video"]
+
+
+def test_a_successful_job_is_not_marked_as_an_error(db, fake_pipeline, monkeypatch):
+    _add(db, "job", "pending")
+    marked: list[str] = []
+    monkeypatch.setattr(main, "fail", marked.append)
+
+    main._process_video("job", main.STORAGE_DIR / "job.mp4")
+
+    assert _get(db, "job").status == "done"
+    assert marked == []
+
+
 def test_a_late_result_does_not_overwrite_a_timeout(db, fake_pipeline, monkeypatch):
     """The hung run can't be killed, so it may finish after the client was
     told it failed. It must not flip the job back to done."""

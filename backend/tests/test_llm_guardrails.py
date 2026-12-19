@@ -281,6 +281,37 @@ def test_tracing_helpers_swallow_failures(monkeypatch):
     tracing.score("chat_screen", "MEDICAL")      # must not raise
 
 
+def test_tracing_contexts_never_break_the_work_inside_them(monkeypatch):
+    """job_session() and step() wrap whole analyses and chat turns. If Langfuse
+    fails, the body must still run, and the body's own exceptions must still
+    come out unchanged rather than being swallowed with the tracing error."""
+    from app import tracing
+
+    class Broken:
+        def start_as_current_observation(self, **kw):
+            raise RuntimeError("langfuse is down")
+
+        def update_current_span(self, **kw):
+            raise RuntimeError("langfuse is down")
+
+    def broken_propagate(**kw):
+        raise RuntimeError("langfuse is down")
+
+    monkeypatch.setattr(tracing, "get_client", lambda: Broken())
+    monkeypatch.setattr(tracing, "propagate_attributes", broken_propagate)
+
+    ran = []
+    with tracing.job_session("job"), tracing.step("pose_extraction"):
+        ran.append(True)
+    assert ran == [True]
+
+    with pytest.raises(ValueError, match="no swings"):
+        with tracing.job_session("job"), tracing.step("swing_detection"):
+            raise ValueError("no swings")
+
+    tracing.fail("boom")  # must not raise
+
+
 def test_screening_still_works_when_langfuse_is_down(monkeypatch):
     """The guardrail's verdict must not depend on the trace landing.
 

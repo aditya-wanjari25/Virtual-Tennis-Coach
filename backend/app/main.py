@@ -47,9 +47,14 @@ from app.guardrails import (
 from app.guardrails import rate_limit
 from app.jobs import TIMED_OUT, UNFINISHED, is_timed_out, plan_recovery
 from app.models import JobModel
-from app.tracing import record, score
+from app.tracing import fail, job_session, record, score, step
 
 load_dotenv()
+# Tags every trace with where it came from. Production sets this to
+# "production" in fly.toml; anything else (local dev, the compose stack) is
+# "development", so local runs can't be mistaken for real traffic in Langfuse.
+# Set before the first traced call, which is when the Langfuse client reads it.
+os.environ.setdefault("LANGFUSE_TRACING_ENVIRONMENT", "development")
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +170,11 @@ class UploadResponse(BaseModel):
 @observe(name="analyze_swing_video")
 def _process_video(job_id: str, video_path: Path) -> None:
     record(metadata={"job_id": job_id})
+    with job_session(job_id):
+        _run_analysis(job_id, video_path)
+
+
+def _run_analysis(job_id: str, video_path: Path) -> None:
     session = get_session()
     try:
         job = session.get(JobModel, job_id)
@@ -185,15 +195,22 @@ def _process_video(job_id: str, video_path: Path) -> None:
         hand = job.hand
 
         stage(Stage.TRACKING)
-        pose = extract_pose_sequence(video_path)
+        # The CPU stages get spans of their own: they are most of an analysis's
+        # wall time, and without them a trace shows only the model calls.
+        with step("pose_extraction"):
+            pose = extract_pose_sequence(video_path)
+            record(output={"frames": len(pose)})
         # Metrics always run on a right-handed pose; see analysis/handedness.py.
         # Swing indices and timestamps are unchanged by the mirror, so `swings`
         # still lines up with the real video for perception below.
         analysis_pose = as_right_handed(pose, hand)
-        swings = segment_swings(analysis_pose, hand="right")
+        with step("swing_detection"):
+            swings = segment_swings(analysis_pose, hand="right")
+            record(output={"swings": len(swings)})
         if not swings:
             raise ValueError("No swings detected in video")
-        swing_metrics = [asdict(compute_swing_metrics(analysis_pose, s, hand="right")) for s in swings]
+        with step("swing_metrics"):
+            swing_metrics = [asdict(compute_swing_metrics(analysis_pose, s, hand="right")) for s in swings]
 
         # Returns None on failure rather than raising -- perception is
         # supplementary, so losing it degrades the analysis to metrics-only
@@ -221,6 +238,9 @@ def _process_video(job_id: str, video_path: Path) -> None:
         job.stage = None
         session.commit()
     except Exception as e:
+        # Handled here rather than raised, so Langfuse would never see it:
+        # without this a failed job traces exactly like a successful one.
+        fail(str(e))
         session.rollback()
         job = session.get(JobModel, job_id)
         if job is not None and _still_ours(session, job):
@@ -365,8 +385,10 @@ async def upload_video(
 
     background_tasks.add_task(_process_video, job_id, video_path)
 
-    record(metadata={"job_id": job_id, "hand": hand})
-    score("upload_outcome", "accepted")
+    # Only accepted uploads join the job's session: a rejected one has no job.
+    with job_session(job_id):
+        record(metadata={"job_id": job_id, "hand": hand})
+        score("upload_outcome", "accepted")
     return UploadResponse(job_id=job_id)
 
 

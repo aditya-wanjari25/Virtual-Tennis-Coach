@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -19,6 +20,7 @@ from app.analysis.metrics import compute_swing_metrics
 from app.analysis.phases import segment_swings
 
 load_dotenv()
+os.environ.setdefault("LANGFUSE_TRACING_ENVIRONMENT", "development")  # as in main.py
 
 
 # Deliberately not "analyze_swing_video": that is the API's trace name, and

@@ -12,6 +12,8 @@ primary_region = "iad"
 
 [env]
   VIDEO_RETENTION_DAYS = "7"
+  # Separates production traces from local ones in Langfuse (both use one project).
+  LANGFUSE_TRACING_ENVIRONMENT = "production"
 
 [http_service]
   internal_port = 8000
